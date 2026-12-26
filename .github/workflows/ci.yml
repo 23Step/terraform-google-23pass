@@ -1,4 +1,4 @@
-name: Validate Terraform & OpenTofu Modules
+name: Validate, Test & E2E (Fork-Safe)
 
 on:
   push:
@@ -10,16 +10,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   terraform:
-    name: Terraform fmt & validate
+    name: Terraform fmt, validate & test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: "1.10.5"
           terraform_wrapper: false
@@ -41,15 +48,21 @@ jobs:
             (cd "${dir}" && terraform init -backend=false -input=false && terraform validate)
           done
 
+      - name: Run Terraform native tests
+        run: terraform test -verbose
+
   tflint:
     name: TFLint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup TFLint
-        uses: terraform-linters/setup-tflint@v4
+        uses: terraform-linters/setup-tflint@90f302c255ef959cbfb4bd10581afecdb7ece3e6 # v4
         with:
           tflint_version: latest
 
@@ -60,14 +73,17 @@ jobs:
         run: tflint --recursive --config "$(pwd)/.tflint.hcl"
 
   opentofu:
-    name: OpenTofu validate
+    name: OpenTofu validate & test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup OpenTofu
-        uses: opentofu/setup-opentofu@v1
+        uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1
         with:
           tofu_version: "1.9.0"
           tofu_wrapper: false
@@ -85,3 +101,27 @@ jobs:
             echo "=== OpenTofu validating ${dir} ==="
             (cd "${dir}" && tofu init -backend=false -input=false && tofu validate)
           done
+
+      - name: Run OpenTofu native tests
+        run: tofu test -verbose
+
+  e2e-authd-runtime:
+    name: E2E Cloud Run 23pass-authd Runtime (Zero-Secret)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Pull 23pass-authd & run Cloud Run runtime E2E assertions
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/23step/23pass-authd:latest
+          DOCKER_NETWORK_MODE="host" node tests/e2e/authd-runtime.mjs

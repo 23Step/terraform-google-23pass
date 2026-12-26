@@ -1,0 +1,168 @@
+name: Live Sandbox E2E (Maintainer Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "E2E suite to apply and destroy against the GCP sandbox project (australia-southeast1)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - site-guard-cloudrun
+          - identity-platform-oidc
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-live-google
+  cancel-in-progress: false
+
+jobs:
+  e2e-live:
+    name: GCP Live Sandbox E2E (Sydney)
+    if: github.repository_owner == '23Step' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: e2e-sandbox
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check e2e-sandbox WIF configuration
+        id: check
+        env:
+          GCP_E2E_WIF_PROVIDER: ${{ vars.GCP_E2E_WIF_PROVIDER }}
+          GCP_E2E_SA: ${{ vars.GCP_E2E_SA }}
+          GCP_E2E_PROJECT_ID: ${{ vars.GCP_E2E_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${GCP_E2E_WIF_PROVIDER}" ]] || missing+=("var: GCP_E2E_WIF_PROVIDER")
+          [[ -n "${GCP_E2E_SA}" ]] || missing+=("var: GCP_E2E_SA")
+          [[ -n "${GCP_E2E_PROJECT_ID}" ]] || missing+=("var: GCP_E2E_PROJECT_ID")
+
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            {
+              echo "## GCP Live Sandbox E2E — Setup Required"
+              echo ""
+              echo "Skipping live apply cleanly because the \`e2e-sandbox\` GitHub Environment is missing:"
+              for item in "${missing[@]}"; do
+                echo "- \`${item}\`"
+              done
+              echo ""
+              echo "Configure Workload Identity Federation under **Settings -> Environments -> e2e-sandbox** (protected to \`main\` / maintainers only) and re-run."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        if: steps.check.outputs.configured == 'true'
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_E2E_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_E2E_SA }}
+
+      - name: Setup Terraform
+        if: steps.check.outputs.configured == 'true'
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+
+      - name: Prepare ephemeral sandbox workspace
+        if: steps.check.outputs.configured == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+          E2E_SUITE: ${{ inputs.suite }}
+          GCP_E2E_PROJECT_ID: ${{ vars.GCP_E2E_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          REPO_DIR="$(pwd)"
+          WORK_DIR="/tmp/e2e-google-${RUN_ID}"
+          mkdir -p "${WORK_DIR}"
+
+          ENABLE_CLOUDRUN="false"
+          ENABLE_IDP="false"
+          if [[ "${E2E_SUITE}" == "all" || "${E2E_SUITE}" == "site-guard-cloudrun" ]]; then
+            ENABLE_CLOUDRUN="true"
+          fi
+          if [[ "${E2E_SUITE}" == "all" || "${E2E_SUITE}" == "identity-platform-oidc" ]]; then
+            ENABLE_IDP="true"
+          fi
+
+          # Cloud Run service_account_id max length is 30 chars; keep deterministic short suffix
+          SHORT_ID="$(printf '%s' "${RUN_ID}" | tail -c 8)"
+
+          cat > "${WORK_DIR}/main.tf" <<EOF
+          terraform {
+            required_version = ">= 1.6.0"
+            required_providers {
+              google = {
+                source  = "hashicorp/google"
+                version = ">= 6.0.0, < 7.0.0"
+              }
+            }
+          }
+
+          provider "google" {
+            project = "${GCP_E2E_PROJECT_ID}"
+            region  = "australia-southeast1"
+          }
+
+          module "pass23" {
+            source = "${REPO_DIR}"
+
+            project_id = "${GCP_E2E_PROJECT_ID}"
+            region     = "australia-southeast1"
+
+            enable_site_guard_cloudrun    = ${ENABLE_CLOUDRUN}
+            cloudrun_service_name         = "e2e-${SHORT_ID}-23pass"
+            cloudrun_service_account_id   = "e2e-${SHORT_ID}-23pass"
+            cloudrun_pass23_site_key      = "pk_test_e2e_${RUN_ID}"
+            cloudrun_pass23_secret_key    = "sk_test_e2e_${RUN_ID}"
+            cloudrun_deletion_protection  = false
+
+            enable_identity_platform_oidc = ${ENABLE_IDP}
+            idp_provider_id_suffix        = "e2e-${SHORT_ID}-23pass"
+            idp_pass23_oidc_client_id     = "e2e_client_${RUN_ID}"
+            idp_pass23_oidc_client_secret = "e2e_secret_${RUN_ID}"
+
+            labels = {
+              environment = "e2e-sandbox"
+              run_id      = "${RUN_ID}"
+            }
+          }
+          EOF
+
+      - name: Apply ephemeral resources & verify zero drift
+        if: steps.check.outputs.configured == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cd "/tmp/e2e-google-${RUN_ID}"
+          terraform init -input=false
+          terraform apply -auto-approve -input=false
+          terraform plan -detailed-exitcode -input=false
+
+      - name: Destroy ephemeral sandbox resources
+        if: always() && steps.check.outputs.configured == 'true'
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="/tmp/e2e-google-${RUN_ID}"
+          if [[ -d "${WORK_DIR}" && -f "${WORK_DIR}/main.tf" ]]; then
+            cd "${WORK_DIR}"
+            terraform destroy -auto-approve -input=false
+          fi

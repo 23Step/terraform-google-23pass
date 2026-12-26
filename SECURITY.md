@@ -15,3 +15,9 @@ Please include reproduction steps, affected module path/version, and potential i
 - **Resource-scoped least privilege**: The dedicated Cloud Run service account is granted `roles/secretmanager.secretAccessor` exclusively on the single 23Pass Secret Manager secret resource—never at project scope.
 - **Internal-only & private-by-default ingress**: `authd_only` mode defaults to `INGRESS_TRAFFIC_INTERNAL_ONLY` and `allow_unauthenticated = false` so `23pass-authd` is never accidentally exposed to the public internet.
 - **Secret Manager injection & locked proxy mode**: `PASS23_SECRET_KEY` is mounted strictly via `secret_key_ref` (supporting BYO `existing_secret_id` so secrets stay out of Terraform state), `PASS23_LOCK_PROXY_MODE = "true"`, and `PASS23_TRUSTED_GEO_PROVIDER = "gcp"`.
+
+## Testing & CI Security
+
+- **Fork isolation**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs exclusively on `push` and `pull_request` (never `pull_request_target`) with `permissions: { contents: read }`, `persist-credentials: false`, and zero GCP credentials.
+- **Keyless maintainer-only sandbox E2E**: [`.github/workflows/e2e-live.yml`](.github/workflows/e2e-live.yml) runs only via `workflow_dispatch` with strict `choice` inputs, enforces `github.repository_owner == '23Step' && github.ref == 'refs/heads/main'`, authenticates via keyless GCP Workload Identity Federation inside the protected `e2e-sandbox` GitHub Environment (`id-token: write` at job level only), avoids `${{ ... }}` shell interpolation, and guarantees `terraform destroy` in `if: always()`.
+- **Immutable Action pinning**: All GitHub Actions are pinned to verified full 40-character commit SHAs.

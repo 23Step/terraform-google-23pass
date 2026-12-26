@@ -75,6 +75,12 @@ After applying, register `module.identity_platform_oidc.firebase_callback_uri` (
 - [`examples/site-guard-cloudrun-only`](examples/site-guard-cloudrun-only) — Minimal Sydney Cloud Run v2 `23pass-authd` internal service
 - [`examples/identity-platform-oidc-only`](examples/identity-platform-oidc-only) — Minimal Firebase Auth / Identity Platform OIDC (`oidc.23pass`) setup
 
+## Testing & CI Security
+
+- **Fork-safe zero-secret CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))**: Runs on `push` and `pull_request` (never `pull_request_target`) with `permissions: { contents: read }`, `persist-credentials: false`, and zero GCP credentials. Executes `terraform fmt`/`validate`/`test`, `tofu validate`/`test` (inline `mock_provider` tests in [`tests/`](tests/)), `tflint`, and a real zero-secret runtime E2E (`e2e-authd-runtime`) running `ghcr.io/23step/23pass-authd:latest` (`--read-only`) with the exact Cloud Run environment (`PASS23_TRUSTED_GEO_PROVIDER=gcp`, `PASS23_LOCK_PROXY_MODE=true`) against a local mock 23Pass policy server.
+- **Maintainer-only live sandbox E2E ([`.github/workflows/e2e-live.yml`](.github/workflows/e2e-live.yml))**: `workflow_dispatch`-only with strict `choice` inputs, guarded by `github.repository_owner == '23Step' && github.ref == 'refs/heads/main'` and isolated to the protected `e2e-sandbox` GitHub Environment using keyless GCP Workload Identity Federation (`id-token: write` scoped strictly to the job) in Sydney (`australia-southeast1`). Applies ephemeral `e2e-<run_id>` resources, asserts zero drift, and guarantees teardown in `if: always()`.
+- **Supply-chain hardening**: Every GitHub Action across all workflows is pinned to an immutable full 40-character commit SHA.
+
 ## Official 23Step Terraform & OpenTofu Modules
 
 | Repository | Registry Source | Site Guard (Route Guard) | 3FA Login & Enterprise SSO |
