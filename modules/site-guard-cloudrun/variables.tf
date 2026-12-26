@@ -54,7 +54,7 @@ variable "ingress" {
   description = "Optional Cloud Run ingress override (\"INGRESS_TRAFFIC_ALL\", \"INGRESS_TRAFFIC_INTERNAL_ONLY\", or \"INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER\"). Defaults to INGRESS_TRAFFIC_INTERNAL_ONLY for authd_only and INGRESS_TRAFFIC_ALL for sidecar_proxy."
 
   validation {
-    condition = var.ingress == null || contains([
+    condition = var.ingress == null ? true : contains([
       "INGRESS_TRAFFIC_ALL",
       "INGRESS_TRAFFIC_INTERNAL_ONLY",
       "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",

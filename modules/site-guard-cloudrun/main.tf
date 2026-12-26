@@ -175,7 +175,7 @@ resource "google_cloud_run_v2_service" "site_guard" {
 
   lifecycle {
     precondition {
-      condition     = var.deployment_mode != "sidecar_proxy" || (var.proxy_image != null && length(trimspace(var.proxy_image)) > 0)
+      condition     = var.deployment_mode != "sidecar_proxy" ? true : (var.proxy_image != null ? length(trimspace(var.proxy_image)) > 0 : false)
       error_message = "proxy_image must be provided when deployment_mode = \"sidecar_proxy\"."
     }
   }
