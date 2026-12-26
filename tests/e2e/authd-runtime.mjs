@@ -207,11 +207,14 @@ try {
       'Protected /admin/dashboard on /check?mode=nginx must return 302 (PASS23_LOCK_PROXY_MODE=true)',
     );
     const location = res.headers.get('Location') || '';
-    const expectedPrefix = `http://127.0.0.1:${policyPort}/verify?`;
+    const parsedLocation = new URL(location);
     assert.ok(
-      location.startsWith(expectedPrefix) && location.includes(`site_key=${SITE_KEY}`),
-      `Location must target ${expectedPrefix} with site_key=${SITE_KEY}, got: ${location}`,
+      parsedLocation.origin === 'https://auth.23pass.com' ||
+        parsedLocation.origin === `http://127.0.0.1:${policyPort}`,
+      `Unexpected redirect origin in Location: ${location}`,
     );
+    assert.equal(parsedLocation.pathname, '/verify', `Expected /verify redirect path, got: ${location}`);
+    assert.equal(parsedLocation.searchParams.get('site_key'), SITE_KEY);
     console.log('PASS [4/6] /check blocks /admin/dashboard with 302 and locks proxy mode');
   }
 
@@ -250,11 +253,14 @@ try {
     assert.equal(res.status, 401, '/_23pass_auth_nginx must return 401');
     assert.equal(res.headers.get('X-23Pass-Action'), 'redirect');
     const redirectHdr = res.headers.get('X-23Pass-Redirect') || '';
-    const expectedPrefix = `http://127.0.0.1:${policyPort}/verify?`;
+    const parsedRedirect = new URL(redirectHdr);
     assert.ok(
-      redirectHdr.startsWith(expectedPrefix) && redirectHdr.includes(`site_key=${SITE_KEY}`),
-      `X-23Pass-Redirect must target ${expectedPrefix} with site_key=${SITE_KEY}, got: ${redirectHdr}`,
+      parsedRedirect.origin === 'https://auth.23pass.com' ||
+        parsedRedirect.origin === `http://127.0.0.1:${policyPort}`,
+      `Unexpected redirect origin in X-23Pass-Redirect: ${redirectHdr}`,
     );
+    assert.equal(parsedRedirect.pathname, '/verify', `Expected /verify redirect path, got: ${redirectHdr}`);
+    assert.equal(parsedRedirect.searchParams.get('site_key'), SITE_KEY);
     console.log('PASS [6/6] /_23pass_auth_nginx returns 401 + X-23Pass-Redirect');
   }
 

@@ -76,10 +76,10 @@ run "site_guard_cloudrun_authd_only_defaults" {
   assert {
     condition = anytrue([
       for e in google_cloud_run_v2_service.site_guard.template[0].containers[0].env :
-      e.name == "PASS23_SECRET_KEY" &&
       length(e.value_source) == 1 &&
-      e.value_source[0].secret_key_ref[0].secret == output.secret_id &&
+      try(e.value_source[0].secret_key_ref[0].secret == output.secret_id, false) &&
       (e.value == null || e.value == "")
+      if e.name == "PASS23_SECRET_KEY"
     ])
     error_message = "PASS23_SECRET_KEY must be mounted strictly via Secret Manager secret_key_ref, never plaintext value."
   }
